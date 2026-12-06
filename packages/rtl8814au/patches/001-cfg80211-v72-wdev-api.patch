@@ -82,9 +82,9 @@
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
  	int link_id,
  #endif
-@@ -2055,6 +2089,9 @@
- 	#endif
- )
+@@ -2031,6 +2065,9 @@
+ 				u8 key_index, const u8 *mac_addr)
+ #endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) */
  {
 +	#if RTW_CFG80211_V72_OPS
 +	struct net_device *ndev = wdev->netdev;
