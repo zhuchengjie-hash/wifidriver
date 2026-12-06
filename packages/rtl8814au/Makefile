@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Realtek RTL8814AU USB WiFi driver for OpenWrt/PonWrt
+# Based on morrownr/8814au (actively maintained, supports 6.x kernels)
+#
+
+include $(TOPDIR)/rules.mk
+include $(INCLUDE_DIR)/kernel.mk
+
+PKG_NAME:=rtl8814au
+PKG_RELEASE:=1
+
+PKG_SOURCE_URL:=https://github.com/morrownr/8814au
+PKG_SOURCE_PROTO:=git
+PKG_SOURCE_VERSION:=1840d7b23bf2350a3e9e22448a93c251d2fec73c
+PKG_MIRROR_HASH:=skip
+
+PKG_LICENSE:=GPL-2.0-only
+PKG_LICENSE_FILES:=LICENSE
+
+PKG_BUILD_PARALLEL:=1
+
+STAMP_CONFIGURED_DEPENDS := $(STAGING_DIR)/usr/include/mac80211-backport/backport/autoconf.h
+
+include $(INCLUDE_DIR)/package.mk
+
+define KernelPackage/rtl8814au
+  SUBMENU:=Wireless Drivers
+  TITLE:=Realtek RTL8814AU USB WiFi (morrownr)
+  DEPENDS:=+kmod-cfg80211 +kmod-usb-core
+  FILES:=$(PKG_BUILD_DIR)/8814au.ko
+  AUTOLOAD:=$(call AutoProbe,8814au)
+  PROVIDES:=kmod-rtl8814au
+endef
+
+NOSTDINC_FLAGS:= \
+	$(KERNEL_NOSTDINC_FLAGS) \
+	-I$(PKG_BUILD_DIR) \
+	-I$(PKG_BUILD_DIR)/include \
+	-I$(STAGING_DIR)/usr/include/mac80211-backport \
+	-I$(STAGING_DIR)/usr/include/mac80211-backport/uapi \
+	-I$(STAGING_DIR)/usr/include/mac80211 \
+	-I$(STAGING_DIR)/usr/include/mac80211/uapi \
+	-include backport/autoconf.h \
+	-include backport/backport.h
+
+NOSTDINC_FLAGS+= \
+	-DRTW_SINGLE_WIPHY \
+	-DRTW_USE_CFG80211_STA_EVENT \
+	-DCONFIG_IOCTL_CFG80211 \
+	-DBUILD_OPENWRT
+
+define Build/Compile
+	+$(KERNEL_MAKE) $(PKG_JOBS) \
+		M="$(PKG_BUILD_DIR)" \
+		NOSTDINC_FLAGS="$(NOSTDINC_FLAGS)" \
+		CONFIG_8814AU=m \
+		USER_MODULE_NAME=8814au \
+		modules
+endef
+
+$(eval $(call KernelPackage,rtl8814au))

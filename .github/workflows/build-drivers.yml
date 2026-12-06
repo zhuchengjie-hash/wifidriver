@@ -1,0 +1,348 @@
+name: Build USB WiFi driver packages (PonWrt AN7581 / Nokia XG-040G)
+
+# =========================================================
+# 为 PonWrt (airoha/an7581, 内核 6.18.60) 云编译 USB WiFi 驱动 apk 包：
+#   - RTL8811CU/8821CU  (morrownr/8821cu-20210916)
+#   - RTL8812AU         (morrownr/8812au-20210820)
+#   - RTL8814AU         (morrownr/8814au)
+#   - MT7921AU/MT7922   (kmod-mt7921u + 固件, 主线 mt76)
+#   - MT7612U           (kmod-mt76x2u + 固件, 主线 mt76)
+# 以及全部依赖（cfg80211/mac80211/USB/wpad/iw/regdb）。
+# 只编包不刷机：不发布固件镜像，产物为 .apk（OpenWrt master APK 包管理器）。
+#
+# vermagic 匹配原理：vermagic = 内核 .config 所有 =y/=m 行的 md5。
+# 通过还原固件的 kmod 集合使内核配置与固件一致；wifi 驱动为 out-of-tree
+# kmod，不影响内核配置 → vermagic 不变，包可直接安装在目标固件上。
+# =========================================================
+
+env:
+  BUILD_ROOT: /workdir
+  SOURCE_REPO: https://github.com/ztb666ai/ponwrt
+  SOURCE_REF: cfcc167
+  PROFILE: nokia_xg-040g-md-ubi
+  SOC: an7581
+  TARGET_VERMAGIC: f8f5f6295b00706e125a3c127b617c28
+  TOOLCHAIN_UPSTREAM_REPO: ztb666ai/Actions-OpenWrt-AN758X
+  TZ: Asia/Shanghai
+
+on:
+  workflow_dispatch:
+    inputs:
+      ignore_cache:
+        description: '忽略工具链缓存强制重编'
+        required: false
+        default: 'false'
+        type: choice
+        options: ['false', 'true']
+  push:
+    branches: [main]
+    paths-ignore: ['README.md', 'PACKAGES.txt']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [standard, btf]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # =====================================================
+      # 1. 释放空间 + 编译环境
+      # =====================================================
+      - name: Free disk space & init build environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/lib/jvm \
+            /usr/local/share/powershell /usr/share/swift 2>/dev/null || true
+          sudo docker image prune --all --force 2>/dev/null || true
+          sudo swapoff -a 2>/dev/null || true
+          sudo rm -f /swapfile
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile && sudo swapon /swapfile
+          sudo -E apt-get -yqq update
+          sudo -E apt-get -yqq install build-essential clang llvm dwarves \
+            libssl-dev libelf-dev bc flex bison python3 xz-utils tar unzip zip \
+            zstd dos2unix ccache gettext rsync file wget curl git subversion
+          sudo -E apt-get -yqq autoremove --purge
+          sudo -E apt-get -yqq clean
+          sudo timedatectl set-timezone "$TZ"
+          sudo mkdir -p "$BUILD_ROOT"
+          sudo chown "$USER":"$USER" "$BUILD_ROOT"
+          df -hT /
+
+      # =====================================================
+      # 2. 克隆源码并锁定到固件相同 commit
+      # =====================================================
+      - name: Clone ponwrt @ cfcc167
+        run: |
+          cd "$BUILD_ROOT"
+          git clone "$SOURCE_REPO" -b master --single-branch openwrt
+          cd openwrt
+          git checkout "$SOURCE_REF"
+          echo "commit: $(git rev-parse --short HEAD)"
+          echo "kernel: $(grep -m1 'KERNEL_PATCHVER:=' include/kernel-version.mk | cut -d= -f2 | tr -d ' ')"
+
+      # =====================================================
+      # 3. Feeds + 与源仓库构建流程保持一致的环境
+      # =====================================================
+      - name: Update & install feeds
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          # luci-app-airoha-npu：源仓库基座 config 引用它，保持包索引一致
+          mkdir -p package/custom
+          rm -rf package/custom/luci-app-airoha-npu
+          git clone --depth=1 -b main https://github.com/luanmuc/luci-app-airoha-npu \
+            package/custom/luci-app-airoha-npu || echo "::warning::airoha-npu 克隆失败(仅影响状态页)"
+          # openclash 仓库替换（仅保持包索引结构与源流程一致，不选中）
+          rm -rf feeds/luci/applications/luci-app-openclash
+          git clone --depth=1 -b dev https://github.com/vernesong/OpenClash.git \
+            feeds/luci/applications/luci-app-openclash || true
+          # 重建包索引
+          rm -rf tmp/info/.packageinfo-* tmp/info/.files-packageinfo.mk
+          rm -f tmp/.packageinfo tmp/.targetinfo
+          rm -f tmp/info/.scan-packageinfo.stamp tmp/info/.scan-targetinfo.stamp
+          make -s prepare-tmpinfo OPENWRT_BUILD= 2>&1 | tail -3 || true
+
+      # =====================================================
+      # 4. 安装自建 WiFi 驱动包 + 生成 .config
+      # =====================================================
+      - name: Install driver packages & build .config
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          mkdir -p package/custom
+          cp -r "$GITHUB_WORKSPACE/packages/"* package/custom/
+          ls package/custom/
+          bash "$GITHUB_WORKSPACE/scripts/make-config.sh" "${{ matrix.variant }}"
+
+      # =====================================================
+      # 5. 工具链缓存 Key（与源仓库相同算法）
+      # =====================================================
+      - name: Generate toolchain cache key
+        id: cache-key
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          TOOLS_HASH=$(find tools toolchain -type f \( -name "Makefile" -o -name "*.mk" \) \
+            -exec md5sum {} + 2>/dev/null | sort | md5sum | cut -d' ' -f1)
+          CACHE_KEY="ponwrt-toolchain-airoha-${SOC}-${TOOLS_HASH:0:16}"
+          echo "CACHE_KEY=$CACHE_KEY" >> "$GITHUB_OUTPUT"
+          echo "缓存 Key: $CACHE_KEY"
+
+      # =====================================================
+      # 6. 下载工具链源码（必须在编工具链之前）
+      # =====================================================
+      - name: Download toolchain sources
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          for i in 1 2 3; do
+            if make tools/download toolchain/download -j8; then echo "✅ 下载完成"; break; fi
+            echo "::warning::第 $i 次下载失败，重试"; sleep 5
+          done
+          find dl -size -1024c -type f -exec rm -f {} \; 2>/dev/null || true
+
+      # =====================================================
+      # 7. 恢复工具链（actions/cache → 上游 Release 备份 → 自编）
+      # =====================================================
+      - name: Restore toolchain from actions/cache
+        if: github.event.inputs.ignore_cache != 'true'
+        uses: actions/cache/restore@v5
+        id: cache-restore
+        with:
+          path: |
+            ${{ env.BUILD_ROOT }}/openwrt/staging_dir/host*
+            ${{ env.BUILD_ROOT }}/openwrt/staging_dir/tool*
+          key: ${{ steps.cache-key.outputs.CACHE_KEY }}
+
+      - name: Restore toolchain from upstream Release backup
+        if: github.event.inputs.ignore_cache != 'true' && steps.cache-restore.outputs.cache-hit != 'true'
+        id: release-restore
+        continue-on-error: true
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          ASSET_NAME="${{ steps.cache-key.outputs.CACHE_KEY }}.tzst"
+          UPSTREAM="${{ env.TOOLCHAIN_UPSTREAM_REPO }}"
+          echo "尝试从上游 Release 下载工具链: $UPSTREAM / $ASSET_NAME"
+          if curl -fsSL --retry 3 -o tc.tzst \
+              "https://github.com/$UPSTREAM/releases/download/toolchain-cache/$ASSET_NAME"; then
+            tar -I unzstd -xf tc.tzst || tar -xf tc.tzst
+            rm -f tc.tzst
+            echo "restored=true" >> "$GITHUB_OUTPUT"
+            echo "✅ 上游工具链缓存命中"
+          else
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            echo "上游无匹配缓存，需自编工具链"
+          fi
+
+      - name: Build toolchain if needed
+        id: toolchain
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          CACHE_HIT="${{ steps.cache-restore.outputs.cache-hit }}"
+          RELEASE_HIT="${{ steps.release-restore.outputs.restored }}"
+          if [ "$CACHE_HIT" = "true" ] || [ "$RELEASE_HIT" = "true" ]; then
+            echo "工具链已恢复，跳过编译"
+            ls staging_dir/
+            echo "need_save=false" >> "$GITHUB_OUTPUT"
+          else
+            make tools/install -j"$(nproc)" || make tools/install -j1 V=s || { echo "tools 编译失败"; exit 1; }
+            make toolchain/install -j"$(nproc)" || make toolchain/install -j1 V=s || { echo "toolchain 编译失败"; exit 1; }
+            echo "need_save=true" >> "$GITHUB_OUTPUT"
+          fi
+          touch toolchain/stamp-compile tools/stamp-compile 2>/dev/null || true
+
+      - name: Save toolchain to actions/cache
+        uses: actions/cache/save@v5
+        if: steps.toolchain.outputs.need_save == 'true'
+        continue-on-error: true
+        with:
+          path: |
+            ${{ env.BUILD_ROOT }}/openwrt/staging_dir/host*
+            ${{ env.BUILD_ROOT }}/openwrt/staging_dir/tool*
+          key: ${{ steps.cache-key.outputs.CACHE_KEY }}
+
+      # =====================================================
+      # 8. 下载包源码
+      # =====================================================
+      - name: Download packages
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          for i in 1 2 3; do
+            if make download -j8; then break; fi
+            sleep 5
+          done
+          find dl -size -1024c -type f -exec rm -f {} \; 2>/dev/null || true
+
+      # =====================================================
+      # 9. 编译
+      # =====================================================
+      - name: Compile
+        id: compile
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          JOBS=$(awk -v p="$(nproc)" '/^MemAvailable:/{m=int($2/2097152)+1} END{print m<p?m:p}' /proc/meminfo)
+          JOBS=$(( JOBS < 1 ? 1 : JOBS ))
+          echo "开始编译 (${JOBS} 线程) / 变体: ${{ matrix.variant }}"
+          if make -j"${JOBS}"; then
+            echo "多线程编译成功"
+          elif make -j1; then
+            echo "单线程编译成功"
+          elif make -j1 V=s; then
+            echo "单线程详细日志编译成功"
+          else
+            echo "编译失败"; exit 1
+          fi
+
+      # =====================================================
+      # 10. vermagic 校验（btf 变体必须与目标固件一致）
+      # =====================================================
+      - name: Verify vermagic
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          VM_FILE=$(find build_dir -maxdepth 3 -name ".vermagic" | head -1)
+          [ -n "$VM_FILE" ] || { echo "::error::找不到 .vermagic"; exit 1; }
+          VM=$(cat "$VM_FILE")
+          echo "本构建 vermagic: $VM"
+          echo "VERMAGIC=$VM" >> "$GITHUB_ENV"
+          if [ "${{ matrix.variant }}" = "btf" ]; then
+            if [ "$VM" = "${{ env.TARGET_VERMAGIC }}" ]; then
+              echo "✅ btf 变体 vermagic 与 daeuniverse-honk 固件完全一致"
+            else
+              echo "::error::vermagic 不匹配！本构建=$VM 目标=${{ env.TARGET_VERMAGIC }}"
+              exit 1
+            fi
+          else
+            echo "ℹ️ standard 变体 vermagic 已记录（对应 openclash/bare 系固件）"
+          fi
+
+      # =====================================================
+      # 11. 收集驱动包与依赖闭包
+      # =====================================================
+      - name: Collect apk packages
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          python3 "$GITHUB_WORKSPACE/scripts/collect_apk.py" \
+            "$GITHUB_WORKSPACE/dist/${{ matrix.variant }}" \
+            bin/packages/aarch64_cortex-a53/packages \
+            bin/targets/airoha/an7581/packages
+          echo "$VERMAGIC" > "$GITHUB_WORKSPACE/dist/${{ matrix.variant }}/VERMAGIC.txt"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: wifi-drivers-${{ matrix.variant }}
+          path: ${{ github.workspace }}/dist/${{ matrix.variant }}/
+
+  # =========================================================
+  # 发布 Release
+  # =========================================================
+  release:
+    name: Release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v6
+        with:
+          path: artifacts
+
+      - name: Package
+        id: pack
+        run: |
+          DATE=$(date +%Y%m%d)
+          echo "DATE=$DATE" >> "$GITHUB_OUTPUT"
+          cd artifacts
+          for d in */; do
+            v="${d%/}"
+            zip -r "wifidriver-ponwrt-an7581-${v}-${DATE}.zip" "$d"
+          done
+          mv ./*.zip "$GITHUB_WORKSPACE/"
+          cat */VERMAGIC.txt | sort -u
+
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DATE="${{ steps.pack.outputs.DATE }}"
+          TAG="drivers-${DATE}"
+          STD_VM=$(grep -h . artifacts/standard/VERMAGIC.txt 2>/dev/null | head -1 || echo '见包内 VERMAGIC.txt')
+          BTF_VM="${{ env.TARGET_VERMAGIC }}"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --title "USB WiFi 驱动包 PonWrt AN7581 (${DATE})" \
+            --notes "## USB WiFi 驱动 apk 包（PonWrt / OpenWrt master, airoha an7581, 内核 6.18.60）
+
+**驱动**: RTL8811CU/8821CU · RTL8812AU · RTL8814AU · MT7921AU(MT7922) · MT7612U
+**依赖**: kmod-cfg80211/kmod-mac80211/USB/wpad-openssl/iw/iwinfo/wireless-regdb 全套闭包
+
+### 选择变体
+| 变体 | 适用固件 | vermagic |
+|---|---|---|
+| **btf** | daeuniverse-dae/honk/both 变体固件（含 2026-12-05 发布版） | \`${BTF_VM}\`（与固件精确一致，已自动校验） |
+| **standard** | openclash / bare 变体固件 | \`${STD_VM}\` |
+
+路由器上确认固件 vermagic：\`apk list --installed 2>/dev/null | grep -E '^kernel '\`，输出中 32 位 hex 即 vermagic，与上表对照选择。
+
+### 安装（把 zip 解压到 U 盘或 /tmp）
+\`\`\`sh
+# 方法一：本地仓库安装（推荐）
+apk add --repository /mnt/sda1/wifidriver-btf --allow-untrusted kmod-rtl8821cu
+# 方法二：逐个文件安装
+apk add --allow-untrusted /mnt/sda1/wifidriver-btf/*.apk
+\`\`\`
+
+详细说明见仓库 README。" \
+            wifidriver-ponwrt-an7581-standard-${DATE}.zip \
+            wifidriver-ponwrt-an7581-btf-${DATE}.zip
