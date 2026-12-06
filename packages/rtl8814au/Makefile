@@ -54,7 +54,7 @@ define Build/Compile
 	+$(KERNEL_MAKE) $(PKG_JOBS) \
 		M="$(PKG_BUILD_DIR)" \
 		NOSTDINC_FLAGS="$(NOSTDINC_FLAGS)" \
-		CONFIG_8814AU=m \
+		CONFIG_RTL8814AU=m \
 		USER_MODULE_NAME=8814au \
 		modules
 endef
