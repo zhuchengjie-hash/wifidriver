@@ -65,6 +65,35 @@ GitHub Actions 双变体并行编译（`standard` / `btf`）：
 
 产物为 `bin/packages/` + `bin/targets/` 下的 `.apk`（OpenWrt master APKv2 格式），经依赖闭包筛选后打包发布。
 
+### 驱动源码适配（补丁说明）
+
+三个 Realtek 驱动包各自带有补丁，都在 `packages/<包名>/patches/` 下，打包时自动应用：
+
+| 补丁 | 作用 |
+|---|---|
+| `001-cfg80211-v72-wdev-api.patch` | 适配 Linux 7.2 形态的 cfg80211 API（见下） |
+
+**为什么需要这个补丁**：OpenWrt master 的 `mac80211` 包用的是 [openwrt/backports](https://github.com/openwrt/backports) **v7.2**（即 Linux 7.2 的无线栈），比内核 6.18 新了一代多。backport 不会改写 `LINUX_VERSION_CODE`，所以驱动里基于内核版本的兼容判断全部走不到新 API 分支，编译会报一堆回调类型不匹配。补丁做了这几件事：
+
+- `add_key` / `get_key` / `del_key` / `set_default_mgmt_key` / `get_station` / `add_station` / `del_station` / `change_station` / `dump_station`：参数从 `net_device *` 改为 `wireless_dev *`（函数体开头用 `wdev->netdev` 还原，行为不变）
+- `remain_on_channel`：返回类型 `s32`→`int`，增加 `const u8 *rx_addr` 参数
+- `cfg80211_new_sta()` / `cfg80211_del_sta()`：第一个参数改用 `ndev_to_wdev(ndev)`
+
+补丁用一个开关 `RTW_CFG80211_V72_OPS` 控制：内核 ≥ 7.2 自动开启；在更老的内核 + backport 环境下由包 Makefile 传入 `-DRTW_CFG80211_V72_API` 开启。旧内核不受影响。
+
+另外两个非补丁的处理（写在包 Makefile 里）：删掉驱动自带的 `include/linux/wireless.h`（它写死了用户态分支，会抢占内核头），以及模块选择变量必须用带 `RTL` 前缀的 `CONFIG_RTL8812AU` / `CONFIG_RTL8814AU`。
+
+> 驱动里 `sched_scan`（PNO）相关回调在 7.2 下签名也变了，但只有开启 `CONFIG_PNO_SUPPORT` 才会编译，本构建未开启，补丁没有涉及。
+
+### 编译缓存
+
+workflow 用两份缓存来缩短编译时间：
+
+- **工具链缓存**：复用上游固件仓库 `toolchain-cache` release（命中可省约 40 分钟）
+- **内核/包编译缓存**：保存已编译的内核、mac80211、各 kmod 与基础包。命中后 `make` 只重编有变更的包，改驱动补丁后一轮大约十几分钟（否则约 100 分钟）。缓存键只绑定"变体 + 源码 commit + 配置脚本"，所以调整驱动包不会让缓存失效
+
+手动触发时勾选 `ignore_cache` 可跳过两份缓存做全新编译。
+
 ## 本地构建
 
 ```sh

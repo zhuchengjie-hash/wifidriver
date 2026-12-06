@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 include $(INCLUDE_DIR)/kernel.mk
 
 PKG_NAME:=rtl8814au
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE_URL:=https://github.com/morrownr/8814au
 PKG_SOURCE_PROTO:=git
@@ -48,7 +48,12 @@ NOSTDINC_FLAGS+= \
 	-DRTW_SINGLE_WIPHY \
 	-DRTW_USE_CFG80211_STA_EVENT \
 	-DCONFIG_IOCTL_CFG80211 \
-	-DBUILD_OPENWRT
+	-DBUILD_OPENWRT \
+	-DRTW_CFG80211_V72_API
+
+# RTW_CFG80211_V72_API：OpenWrt master 的 mac80211 用 backports v7.2（cfg80211 API 为
+# Linux 7.2 形态），而 backport 不改 LINUX_VERSION_CODE，驱动自身的版本判断覆盖不到；
+# 显式开启补丁 patches/001-cfg80211-v72-wdev-api.patch 里的 7.2 API 适配。
 
 # 驱动自带的 include/linux/wireless.h 用 #if 0 写死用户态分支（依赖 <sys/socket.h>），
 # 会抢占内核头导致交叉编译失败，解包后删除

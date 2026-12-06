@@ -142,6 +142,21 @@ jobs:
           echo "缓存 Key: $CACHE_KEY"
 
       # =====================================================
+      # 5b. 内核/包编译缓存 Key
+      #   vermagic 由内核配置决定，因此 Key 只绑定"配置输入"：
+      #   变体 + 源码 commit + make-config.sh 内容。自建驱动包的
+      #   Makefile/补丁变更不影响 Key（OpenWrt 按包目录内容的哈希
+      #   自动重编对应包），这样改驱动后只需重编驱动本身。
+      # =====================================================
+      - name: Generate build cache key
+        id: buildcache
+        run: |
+          CFG_HASH=$(md5sum "$GITHUB_WORKSPACE/scripts/make-config.sh" | cut -c1-12)
+          BASE="ponwrt-build-${{ matrix.variant }}-${SOC}-${SOURCE_REF}-${CFG_HASH}"
+          echo "BASE=$BASE" >> "$GITHUB_OUTPUT"
+          echo "编译缓存 Key: $BASE"
+
+      # =====================================================
       # 6. 下载工具链源码（必须在编工具链之前）
       # =====================================================
       - name: Download toolchain sources
@@ -214,11 +229,31 @@ jobs:
           key: ${{ steps.cache-key.outputs.CACHE_KEY }}
 
       # =====================================================
+      # 7b. 恢复内核/包编译缓存（命中后内核、mac80211、各 kmod 与
+      #     基础包均为已编译状态，make 只重编有变更的包并重新打包）
+      #     dl/ 也在缓存里，缓存文件带哈希校验，损坏会自动重下。
+      #     缓存不可用时等价于全新编译，不影响正确性。
+      # =====================================================
+      - name: Restore kernel/package build cache
+        id: buildcache-restore
+        if: github.event.inputs.ignore_cache != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ env.BUILD_ROOT }}/openwrt/dl
+            ${{ env.BUILD_ROOT }}/openwrt/build_dir/target-aarch64_cortex-a53_musl
+            ${{ env.BUILD_ROOT }}/openwrt/staging_dir/target-aarch64_cortex-a53_musl
+          key: ${{ steps.buildcache.outputs.BASE }}
+          restore-keys: ${{ steps.buildcache.outputs.BASE }}-
+
+      # =====================================================
       # 8. 下载包源码
       # =====================================================
       - name: Download packages
         run: |
           cd "$BUILD_ROOT/openwrt"
+          echo "编译缓存命中: ${{ steps.buildcache-restore.outputs.cache-hit || 'false' }}"
           for i in 1 2 3; do
             if make download -j8; then break; fi
             sleep 5
@@ -244,6 +279,25 @@ jobs:
           else
             echo "编译失败"; exit 1
           fi
+
+      # =====================================================
+      # 9b. 保存编译缓存
+      #   - 未命中（本次做了完整编译）→ 保存，供下次复用
+      #   - 命中但编译失败 → 也保存（内核已编好，下次只重编驱动，迭代从
+      #     约 100 分钟缩短到十几分钟）
+      #   - 命中且成功 → 不重复保存，避免每次运行都占一份缓存额度
+      #   每次保存用 run_id 作为唯一后缀；恢复时按前缀取最新一份。
+      # =====================================================
+      - name: Save kernel/package build cache
+        if: always() && steps.compile.outcome != 'skipped' && (steps.buildcache-restore.outputs.cache-hit != 'true' || steps.compile.outcome != 'success')
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ${{ env.BUILD_ROOT }}/openwrt/dl
+            ${{ env.BUILD_ROOT }}/openwrt/build_dir/target-aarch64_cortex-a53_musl
+            ${{ env.BUILD_ROOT }}/openwrt/staging_dir/target-aarch64_cortex-a53_musl
+          key: ${{ steps.buildcache.outputs.BASE }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # =====================================================
       # 10. vermagic 校验（btf 变体必须与目标固件一致）
