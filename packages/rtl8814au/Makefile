@@ -50,6 +50,13 @@ NOSTDINC_FLAGS+= \
 	-DCONFIG_IOCTL_CFG80211 \
 	-DBUILD_OPENWRT
 
+# 驱动自带的 include/linux/wireless.h 用 #if 0 写死用户态分支（依赖 <sys/socket.h>），
+# 会抢占内核头导致交叉编译失败，解包后删除
+define Build/Prepare
+	$(call Build/Prepare/Default)
+	rm -f $(PKG_BUILD_DIR)/include/linux/wireless.h
+endef
+
 define Build/Compile
 	+$(KERNEL_MAKE) $(PKG_JOBS) \
 		M="$(PKG_BUILD_DIR)" \
