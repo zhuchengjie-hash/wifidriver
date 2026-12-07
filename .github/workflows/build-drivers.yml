@@ -386,9 +386,11 @@ jobs:
           DATE=$(date +%Y%m%d)
           echo "DATE=$DATE" >> "$GITHUB_OUTPUT"
           cd artifacts
-          for d in */; do
+          # 只打包驱动 artifact（wifi-drivers-*）；kernel-config-set-* 为调试工件不上 Release
+          # 文件名去掉 wifi-drivers- 前缀 → wifidriver-ponwrt-an7581-standard/btf-<DATE>.zip
+          for d in wifi-drivers-*/; do
             v="${d%/}"
-            zip -r "wifidriver-ponwrt-an7581-${v}-${DATE}.zip" "$d"
+            zip -r "wifidriver-ponwrt-an7581-${v#wifi-drivers-}-${DATE}.zip" "$d"
           done
           mv ./*.zip "$GITHUB_WORKSPACE/"
           cat */VERMAGIC.txt | sort -u
@@ -402,7 +404,7 @@ jobs:
         run: |
           DATE="${{ steps.pack.outputs.DATE }}"
           TAG="drivers-${DATE}"
-          STD_VM=$(grep -h . artifacts/standard/VERMAGIC.txt 2>/dev/null | head -1 || echo '见包内 VERMAGIC.txt')
+          STD_VM=$(grep -h . artifacts/wifi-drivers-standard/VERMAGIC.txt 2>/dev/null | head -1 || echo '见包内 VERMAGIC.txt')
           BTF_VM="${{ env.TARGET_VERMAGIC }}"
           sed -e "s/{{STD_VM}}/${STD_VM}/g" -e "s/{{BTF_VM}}/${BTF_VM}/g" \
             .github/release-notes.md > release-notes.md
