@@ -309,7 +309,9 @@ jobs:
       - name: Verify vermagic
         run: |
           cd "$BUILD_ROOT/openwrt"
-          VM_FILE=$(find build_dir -maxdepth 3 -name ".vermagic" | head -1)
+          VM_FILE=$(find build_dir -maxdepth 5 -name ".vermagic" | head -1)
+          # .vermagic 真实路径: build_dir/target-*/linux-*/linux-6.18.60/.vermagic（第4层）
+          # 内容即 md5(`grep '=[ym]' .config.set | sort`)，与目标固件 vermagic 同一算法
           [ -n "$VM_FILE" ] || { echo "::error::找不到 .vermagic"; exit 1; }
           VM=$(cat "$VM_FILE")
           echo "本构建 vermagic: $VM"
