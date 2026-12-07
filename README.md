@@ -9,7 +9,6 @@
 | 芯片 | 驱动包 | 来源 |
 |---|---|---|
 | RTL8811CU / RTL8821CU | `kmod-rtl8821cu` | [morrownr/8821cu-20210916](https://github.com/morrownr/8821cu-20210916) |
-| RTL8812AU | `kmod-rtl8812au` | [morrownr/8812au-20210820](https://github.com/morrownr/8812au-20210820) |
 | RTL8814AU | `kmod-rtl8814au` | [morrownr/8814au](https://github.com/morrownr/8814au) |
 | MT7921AU / MT7922 | `kmod-mt7921u` + `kmod-mt7922-firmware` | 主线 [mt76](https://github.com/ztb666ai/ponwrt) |
 | MT7612U | `kmod-mt76x2u`（自带固件） | 主线 mt76 |
@@ -67,7 +66,7 @@ GitHub Actions 双变体并行编译（`standard` / `btf`）：
 
 ### 驱动源码适配（补丁说明）
 
-三个 Realtek 驱动包各自带有补丁，都在 `packages/<包名>/patches/` 下，打包时自动应用：
+两个 Realtek 驱动包各自带有补丁，都在 `packages/<包名>/patches/` 下，打包时自动应用：
 
 | 补丁 | 作用 |
 |---|---|
@@ -81,7 +80,9 @@ GitHub Actions 双变体并行编译（`standard` / `btf`）：
 
 补丁用一个开关 `RTW_CFG80211_V72_OPS` 控制：内核 ≥ 7.2 自动开启；在更老的内核 + backport 环境下由包 Makefile 传入 `-DRTW_CFG80211_V72_API` 开启。旧内核不受影响。
 
-另外两个非补丁的处理（写在包 Makefile 里）：删掉驱动自带的 `include/linux/wireless.h`（它写死了用户态分支，会抢占内核头），以及模块选择变量必须用带 `RTL` 前缀的 `CONFIG_RTL8812AU` / `CONFIG_RTL8814AU`。
+另外两个非补丁的处理（写在包 Makefile 里）：删掉驱动自带的 `include/linux/wireless.h`（它写死了用户态分支，会抢占内核头），以及模块选择变量必须用带 `RTL` 前缀的 `CONFIG_RTL8814AU`。
+
+`rtl8821cu` 另有 `002-cfg80211-v72-drop-5-10mhz-flag.patch`：v7.2 的 cfg80211 删除了 `WIPHY_FLAG_SUPPORTS_5_10_MHZ`（5/10MHz 带宽改为 per-band 机制），8821cu 在 `CONFIG_WIFI_MONITOR`（默认开启）下引用该 flag 导致编译错误，补丁用 `!defined(RTW_CFG80211_V72_API)` 屏蔽该行。
 
 > 驱动里 `sched_scan`（PNO）相关回调在 7.2 下签名也变了，但只有开启 `CONFIG_PNO_SUPPORT` 才会编译，本构建未开启，补丁没有涉及。
 

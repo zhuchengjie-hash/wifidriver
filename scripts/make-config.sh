@@ -24,6 +24,12 @@ cd /workdir/openwrt
 cp configs/an7581.config .config
 echo "✅ 基座: configs/an7581.config"
 
+# 关闭与 WiFi 驱动无关的 userspace 大件（tailscale 在 CI 上编译失败，且与驱动无关）。
+# vermagic 只由内核 .config 的 =y/=m 行决定，关闭 userspace 包不影响 vermagic；
+# tailscale 依赖的 kmod-tun 已在下方 kmod 清单中显式选中。
+sed -i -E '/^CONFIG_PACKAGE_(tailscale|luci-app-tailscale-community|luci-i18n-tailscale-community(-zh-cn)?)=/d' .config
+echo "✅ 已剔除 tailscale（userspace，不影响 vermagic）"
+
 # ---------- 2. 机型裁剪为 nokia_xg-040g-md-ubi ----------
 sed -i '/CONFIG_TARGET_DEVICE_/d; /^CONFIG_TARGET_MULTI_PROFILE=/d' .config
 {
@@ -55,7 +61,7 @@ done
 echo "✅ 追加 kmod 配置: $ADDED 条"
 
 # ---------- 4. WiFi 驱动包 + 用户态工具（全部 out-of-tree，不影响 vermagic） ----------
-WIFI_PKGS="kmod-rtl8821cu kmod-rtl8812au kmod-rtl8814au kmod-mt7921u kmod-mt7921-firmware kmod-mt7922-firmware kmod-mt76x2u wpad-openssl hostapd-common iw iwinfo wireless-regdb"
+WIFI_PKGS="kmod-rtl8821cu kmod-rtl8814au kmod-mt7921u kmod-mt7921-firmware kmod-mt7922-firmware kmod-mt76x2u wpad-openssl hostapd-common iw iwinfo wireless-regdb"
 for p in $WIFI_PKGS; do
   grep -q "^CONFIG_PACKAGE_${p}=" .config || echo "CONFIG_PACKAGE_${p}=y" >> .config
 done
@@ -66,7 +72,7 @@ make defconfig
 
 # ---------- 6. 校验 ----------
 MISS=""
-for p in kmod-rtl8821cu kmod-rtl8812au kmod-rtl8814au kmod-mt7921u kmod-mt76x2u kmod-mt7922-firmware; do
+for p in kmod-rtl8821cu kmod-rtl8814au kmod-mt7921u kmod-mt76x2u kmod-mt7922-firmware; do
   grep -q "^CONFIG_PACKAGE_${p}=y" .config || MISS="$MISS $p"
 done
 if [ -n "$MISS" ]; then

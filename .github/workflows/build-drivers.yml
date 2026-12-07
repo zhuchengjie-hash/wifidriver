@@ -3,7 +3,6 @@ name: Build USB WiFi driver packages (PonWrt AN7581 / Nokia XG-040G)
 # =========================================================
 # 为 PonWrt (airoha/an7581, 内核 6.18.60) 云编译 USB WiFi 驱动 apk 包：
 #   - RTL8811CU/8821CU  (morrownr/8821cu-20210916)
-#   - RTL8812AU         (morrownr/8812au-20210820)
 #   - RTL8814AU         (morrownr/8814au)
 #   - MT7921AU/MT7922   (kmod-mt7921u + 固件, 主线 mt76)
 #   - MT7612U           (kmod-mt76x2u + 固件, 主线 mt76)
@@ -245,7 +244,12 @@ jobs:
             ${{ env.BUILD_ROOT }}/openwrt/build_dir/target-aarch64_cortex-a53_musl
             ${{ env.BUILD_ROOT }}/openwrt/staging_dir/target-aarch64_cortex-a53_musl
           key: ${{ steps.buildcache.outputs.BASE }}
-          restore-keys: ${{ steps.buildcache.outputs.BASE }}-
+          # 兜底：忽略 make-config.sh 哈希，复用同变体+同源码 commit 的旧缓存。
+          # 内核 vermagic 只由 kmod 集合决定；userspace 选择变化不影响已编译内核，
+          # OpenWrt 会自动重编有变更的部分，btf 变体另有 vermagic 硬校验兜底。
+          restore-keys: |
+            ${{ steps.buildcache.outputs.BASE }}-
+            ponwrt-build-${{ matrix.variant }}-${{ env.SOC }}-${{ env.SOURCE_REF }}-
 
       # =====================================================
       # 8. 下载包源码

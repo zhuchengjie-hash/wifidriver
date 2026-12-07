@@ -12,7 +12,7 @@ import sys, os, re, shutil, tarfile
 
 SEEDS = {
     # Realtek USB 驱动（morrownr，自建包）
-    "kmod-rtl8821cu", "kmod-rtl8812au", "kmod-rtl8814au",
+    "kmod-rtl8821cu", "kmod-rtl8814au",
     # MediaTek USB 驱动（mt76，主线）
     "kmod-mt7921u", "kmod-mt76x2u",
     # 固件文件
