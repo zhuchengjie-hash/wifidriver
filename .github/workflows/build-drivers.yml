@@ -22,6 +22,9 @@ env:
   SOC: an7581
   TARGET_VERMAGIC: f8f5f6295b00706e125a3c127b617c28
   TOOLCHAIN_UPSTREAM_REPO: ztb666ai/Actions-OpenWrt-AN758X
+  # 机型精简配置（源仓库构建的第二层 config），锁定到最后一次修改该文件的提交
+  PROFILE_CFG_REPO: ztb666ai/Actions-OpenWrt-AN758X
+  PROFILE_CFG_REF: 1b52fd0b46
   TZ: Asia/Shanghai
 
 on:
@@ -125,6 +128,12 @@ jobs:
           mkdir -p package/custom
           cp -r "$GITHUB_WORKSPACE/packages/"* package/custom/
           ls package/custom/
+          # 下载源仓库的机型精简配置（构建分层的第二层）
+          mkdir -p "$GITHUB_WORKSPACE/profile-configs"
+          curl -fsSL --retry 3 \
+            "https://raw.githubusercontent.com/${PROFILE_CFG_REPO}/${PROFILE_CFG_REF}/configs/${PROFILE}.config" \
+            -o "$GITHUB_WORKSPACE/profile-configs/${PROFILE}.config"
+          wc -l "$GITHUB_WORKSPACE/profile-configs/${PROFILE}.config"
           bash "$GITHUB_WORKSPACE/scripts/make-config.sh" "${{ matrix.variant }}"
 
       # =====================================================
@@ -326,6 +335,17 @@ jobs:
           else
             echo "ℹ️ standard 变体 vermagic 已记录（对应 openclash/bare 系固件）"
           fi
+
+      # vermagic 校验失败时上传内核 .config.set，便于本地对目标哈希做差分校准
+      - name: Upload kernel config on vermagic mismatch
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: kernel-config-set-${{ matrix.variant }}
+          path: |
+            ${{ env.BUILD_ROOT }}/openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-airoha_an7581/linux-*/.config.set
+            ${{ env.BUILD_ROOT }}/openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-airoha_an7581/linux-*/.vermagic
+          if-no-files-found: warn
 
       # =====================================================
       # 11. 收集驱动包与依赖闭包
