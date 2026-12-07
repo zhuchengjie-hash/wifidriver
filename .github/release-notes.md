@@ -1,6 +1,6 @@
 ## USB WiFi 驱动 apk 包（PonWrt / OpenWrt master, airoha an7581, 内核 6.18.60）
 
-**驱动**: RTL8811CU/8821CU · RTL8814AU · MT7921AU(MT7922) · MT7612U
+**驱动**: RTL8811CU/8821CU · RTL8814AU（MT7921AU/MT7612U 需内核 PAGE_POOL，本固件没有，无法提供，见 README）
 **依赖**: kmod-cfg80211/kmod-mac80211/USB/wpad-openssl/iw/iwinfo/wireless-regdb 全套闭包
 
 ### 选择变体

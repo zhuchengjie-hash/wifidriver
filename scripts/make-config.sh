@@ -91,7 +91,13 @@ echo "✅ 已禁用: luci-app-ddns nano luci-app-tailscale-community tailscale"
 
 # ---------- 6. 还原固件已装 kmod 集合（来自 release manifest 的安全网） ----------
 # 基座+机型配置+依赖闭包应已覆盖绝大多数；这里幂等补齐遗漏项。
-ALL_KMODS="kmod-airoha-en7572 kmod-airoha-pon-frontend kmod-airoha-xpon kmod-crypto-aead kmod-crypto-authenc kmod-crypto-chacha20poly1305 kmod-crypto-crc32c kmod-crypto-des kmod-crypto-hash kmod-crypto-hw-eip93 kmod-crypto-kpp kmod-crypto-lib-chacha20 kmod-crypto-lib-chacha20poly1305 kmod-crypto-lib-curve25519 kmod-crypto-lib-poly1305 kmod-crypto-manager kmod-crypto-md5 kmod-crypto-null kmod-crypto-sha1 kmod-crypto-sha256 kmod-cryptodev kmod-dummy kmod-fs-exfat kmod-fs-ext4 kmod-fs-vfat kmod-gpio-button-hotplug kmod-inet-diag kmod-leds-gpio kmod-lib-crc-ccitt kmod-lib-crc16 kmod-libphy kmod-macvlan kmod-mppe kmod-netlink-diag kmod-nf-conntrack kmod-nf-conntrack-bridge kmod-nf-conntrack-netlink kmod-nf-flow kmod-nf-log kmod-nf-reject kmod-nf-reject6 kmod-nf-socket kmod-nf-tproxy kmod-nfnetlink kmod-nfnetlink-queue kmod-nft-bridge kmod-nft-core kmod-nft-fib kmod-nft-fullcone kmod-nft-nat kmod-nft-offload kmod-nft-queue kmod-nft-socket kmod-nft-tproxy kmod-nls-base kmod-nls-cp437 kmod-nls-iso8859-1 kmod-nls-utf8 kmod-ovpn-backports kmod-phy-airoha-en8811h kmod-ppp kmod-pppoe kmod-pppox kmod-regulator-userspace-consumer kmod-sched-bpf kmod-sched-cake kmod-sched-core kmod-scsi-core kmod-slhc kmod-tcp-bbr kmod-tun kmod-udptunnel4 kmod-udptunnel6 kmod-usb-common kmod-usb-core kmod-usb-ledtrig-usbport kmod-usb-storage kmod-usb-storage-uas kmod-usb-xhci-hcd kmod-usb-xhci-mtk kmod-usb3 kmod-veth kmod-wireguard kmod-xdp-sockets-diag"
+# 注: standard(openclash) 变体不含 eBPF 注入，固件无 kmod-sched-bpf / kmod-veth。
+ALL_KMODS_ALL="kmod-airoha-en7572 kmod-airoha-pon-frontend kmod-airoha-xpon kmod-crypto-aead kmod-crypto-authenc kmod-crypto-chacha20poly1305 kmod-crypto-crc32c kmod-crypto-des kmod-crypto-hash kmod-crypto-hw-eip93 kmod-crypto-kpp kmod-crypto-lib-chacha20 kmod-crypto-lib-chacha20poly1305 kmod-crypto-lib-curve25519 kmod-crypto-lib-poly1305 kmod-crypto-manager kmod-crypto-md5 kmod-crypto-null kmod-crypto-sha1 kmod-crypto-sha256 kmod-cryptodev kmod-dummy kmod-fs-exfat kmod-fs-ext4 kmod-fs-vfat kmod-gpio-button-hotplug kmod-inet-diag kmod-leds-gpio kmod-lib-crc-ccitt kmod-lib-crc16 kmod-libphy kmod-macvlan kmod-mppe kmod-netlink-diag kmod-nf-conntrack kmod-nf-conntrack-bridge kmod-nf-conntrack-netlink kmod-nf-flow kmod-nf-log kmod-nf-reject kmod-nf-reject6 kmod-nf-socket kmod-nf-tproxy kmod-nfnetlink kmod-nfnetlink-queue kmod-nft-bridge kmod-nft-core kmod-nft-fib kmod-nft-fullcone kmod-nft-nat kmod-nft-offload kmod-nft-queue kmod-nft-socket kmod-nft-tproxy kmod-nls-base kmod-nls-cp437 kmod-nls-iso8859-1 kmod-nls-utf8 kmod-ovpn-backports kmod-phy-airoha-en8811h kmod-ppp kmod-pppoe kmod-pppox kmod-regulator-userspace-consumer kmod-sched-bpf kmod-sched-cake kmod-sched-core kmod-scsi-core kmod-slhc kmod-tcp-bbr kmod-tun kmod-udptunnel4 kmod-udptunnel6 kmod-usb-common kmod-usb-core kmod-usb-ledtrig-usbport kmod-usb-storage kmod-usb-storage-uas kmod-usb-xhci-hcd kmod-usb-xhci-mtk kmod-usb3 kmod-veth kmod-wireguard kmod-xdp-sockets-diag"
+if [ "$VARIANT" = "btf" ]; then
+  ALL_KMODS="$ALL_KMODS_ALL"
+else
+  ALL_KMODS=$(echo $ALL_KMODS_ALL | tr ' ' '\n' | grep -vE '^kmod-(sched-bpf|veth)$' | tr '\n' ' ')
+fi
 
 ADDED=0
 for k in $ALL_KMODS; do
@@ -99,8 +105,17 @@ for k in $ALL_KMODS; do
 done
 echo "✅ kmod 安全网追加: $ADDED 条"
 
-# ---------- 7. WiFi 驱动包 + 用户态工具（全部 out-of-tree，不影响 vermagic） ----------
-WIFI_PKGS="kmod-rtl8821cu kmod-rtl8814au kmod-mt7921u kmod-mt7921-firmware kmod-mt7922-firmware kmod-mt76x2u wpad-openssl hostapd-common iw iwinfo wireless-regdb"
+# ---------- 7. 内核 PAGE_POOL 对齐固件 + WiFi 驱动包 ----------
+# vermagic 差分校准结论（ref/vermagic_calib.py, 对 release 固件 1:1 命中）:
+# 固件内核没有 CONFIG_PAGE_POOL。基座 an7581.config 的 KERNEL_PAGE_POOL=y
+# 会让我们的内核多出这一行 → vermagic 不匹配。两个变体都必须关掉。
+# 同时 mt76 包声明 +@KERNEL_PAGE_POOL 依赖，选中 mt76 会强制打开它并破坏
+# vermagic —— 因此本构建不含 mt76（MT7921AU/MT7612U 无法装进此固件，见 README）。
+sed -i -E 's/^CONFIG_KERNEL_PAGE_POOL=y$/# CONFIG_KERNEL_PAGE_POOL is not set/' .config
+grep -q '^# CONFIG_KERNEL_PAGE_POOL is not set' .config || echo '# CONFIG_KERNEL_PAGE_POOL is not set' >> .config
+echo "✅ KERNEL_PAGE_POOL 已关闭（与固件内核一致）"
+
+WIFI_PKGS="kmod-rtl8821cu kmod-rtl8814au wpad-openssl hostapd-common iw iwinfo wireless-regdb"
 for p in $WIFI_PKGS; do
   grep -q "^CONFIG_PACKAGE_${p}=" .config || echo "CONFIG_PACKAGE_${p}=y" >> .config
 done
@@ -111,11 +126,20 @@ make defconfig
 
 # ---------- 9. 校验 ----------
 MISS=""
-for p in kmod-rtl8821cu kmod-rtl8814au kmod-mt7921u kmod-mt76x2u kmod-mt7922-firmware; do
+for p in kmod-rtl8821cu kmod-rtl8814au; do
   grep -q "^CONFIG_PACKAGE_${p}=y" .config || MISS="$MISS $p"
 done
 if [ -n "$MISS" ]; then
   echo "::error::以下包 defconfig 后缺失（包不存在或依赖失败）:$MISS"
+  exit 1
+fi
+# mt76 必须未选中（会强制 PAGE_POOL，破坏 vermagic）
+if grep -qE '^CONFIG_PACKAGE_kmod-mt(76x2u|7921u|7921-firmware|7922-firmware)=y' .config; then
+  echo "::error::mt76 包不应被选中（依赖 KERNEL_PAGE_POOL，与固件 vermagic 冲突）"
+  exit 1
+fi
+if grep -q '^CONFIG_KERNEL_PAGE_POOL=y' .config; then
+  echo "::error::KERNEL_PAGE_POOL 应为关闭状态"
   exit 1
 fi
 
@@ -126,5 +150,5 @@ for p in kmod-airoha-xpon kmod-airoha-pon-frontend; do
 done
 [ -z "$PON_MISS" ] || { echo "::warning::PON 包缺失（不影响驱动包编译）:$PON_MISS"; }
 
-V=$(grep '^CONFIG_PACKAGE_kmod-mt7921u=' .config || true)
+V=$(grep '^CONFIG_PACKAGE_kmod-rtl8821cu=' .config || true)
 echo "✅ 变体 $VARIANT 配置完成 ($V)"

@@ -10,8 +10,11 @@
 |---|---|---|
 | RTL8811CU / RTL8821CU | `kmod-rtl8821cu` | [morrownr/8821cu-20210916](https://github.com/morrownr/8821cu-20210916) |
 | RTL8814AU | `kmod-rtl8814au` | [morrownr/8814au](https://github.com/morrownr/8814au) |
-| MT7921AU / MT7922 | `kmod-mt7921u` + `kmod-mt7922-firmware` | 主线 [mt76](https://github.com/ztb666ai/ponwrt) |
-| MT7612U | `kmod-mt76x2u`（自带固件） | 主线 mt76 |
+
+> ⚠️ **MT7921AU / MT7612U（mt76 系列）无法装进本固件**：mt76 驱动包强制依赖内核
+> `PAGE_POOL` 特性（`+@KERNEL_PAGE_POOL`），而 Nokia XG-040G 固件的内核没有启用它
+> （已用 vermagic 差分校准 1:1 确认）。选中 mt76 必然改变内核配置 → vermagic 不匹配
+> → 无法安装。要在本机用 MT7921AU/MT7612U 只能刷带无线栈的自定义固件。
 
 依赖闭包自动包含：`kmod-cfg80211`、`kmod-mac80211`、`kmod-usb-core`、`wpad-openssl`、`hostapd-common`、`iw`、`iwinfo`、`wireless-regdb` 等。
 

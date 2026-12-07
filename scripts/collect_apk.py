@@ -12,11 +12,9 @@ import sys, os, re, shutil, tarfile
 
 SEEDS = {
     # Realtek USB 驱动（morrownr，自建包）
+    # 注: mt76 系（MT7921AU/MT7612U）依赖内核 PAGE_POOL，与目标固件 vermagic
+    # 冲突（固件内核无 page_pool），无法打包，故不出现在种子中。
     "kmod-rtl8821cu", "kmod-rtl8814au",
-    # MediaTek USB 驱动（mt76，主线）
-    "kmod-mt7921u", "kmod-mt76x2u",
-    # 固件文件
-    "kmod-mt7921-firmware", "kmod-mt7922-firmware",
     # WiFi 框架（out-of-tree mac80211/cfg80211）
     "kmod-cfg80211", "kmod-mac80211",
     # USB 底座
