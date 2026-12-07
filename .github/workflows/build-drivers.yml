@@ -336,16 +336,17 @@ jobs:
             echo "ℹ️ standard 变体 vermagic 已记录（对应 openclash/bare 系固件）"
           fi
 
-      # vermagic 校验失败时上传内核 .config.set，便于本地对目标哈希做差分校准
-      - name: Upload kernel config on vermagic mismatch
-        if: failure()
+      # 始终上传内核 .config.set（隐藏文件需 include-hidden-files），用于 vermagic 差分校准
+      - name: Upload kernel config for calibration
+        if: always()
         uses: actions/upload-artifact@v5
         with:
           name: kernel-config-set-${{ matrix.variant }}
           path: |
             ${{ env.BUILD_ROOT }}/openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-airoha_an7581/linux-*/.config.set
             ${{ env.BUILD_ROOT }}/openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-airoha_an7581/linux-*/.vermagic
-          if-no-files-found: warn
+          if-no-files-found: error
+          include-hidden-files: true
 
       # =====================================================
       # 11. 收集驱动包与依赖闭包
