@@ -375,6 +375,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # checkout 必须在打包之前：checkout 的 clean: true 会清空 workspace，
+      # 若放在 Package 之后会把刚 mv 过来的 zip 全部删掉（run#11/#12 失败根因）
+      - name: Checkout (for release notes template)
+        uses: actions/checkout@v5
+
       - name: Download artifacts
         uses: actions/download-artifact@v6
         with:
@@ -394,9 +399,6 @@ jobs:
           done
           mv ./*.zip "$GITHUB_WORKSPACE/"
           cat */VERMAGIC.txt | sort -u
-
-      - name: Checkout (for release notes template)
-        uses: actions/checkout@v5
 
       - name: Create Release
         env:
